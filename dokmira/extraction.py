@@ -8,9 +8,9 @@ import logging
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -24,11 +24,22 @@ SYSTEM_PROMPT = (
 
 
 class InvoiceFields(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    subtotal: Optional[Decimal] = None
+    amount: Decimal
+    due_date: Optional[date] = None  # Enforces YYYY-MM-DD
 
-    subtotal: Decimal = Field(ge=0, description="Invoice subtotal before tax")
-    amount: Decimal = Field(ge=0, description="Total amount due")
-    due_date: date = Field(description="Payment due date, YYYY-MM-DD")
+    @field_validator("due_date", mode="before")
+    @classmethod
+    def empty_str_to_none(cls, v):
+        return None if v == "" else v
+
+    @model_validator(mode="after")
+    def check_totals(self):
+        if self.amount < 0:
+            raise ValueError("amount cannot be negative")
+        if self.subtotal is not None and self.subtotal > self.amount:
+            raise ValueError(f"subtotal ({self.subtotal}) exceeds amount ({self.amount})")
+        return self
 
 
 class ExtractionError(RuntimeError):

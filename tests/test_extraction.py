@@ -56,12 +56,32 @@ def test_exhausts_retries(tmp_path):
     assert len(read_log(log)) == 3
 
 
-def test_rejects_negative_and_extra_fields(tmp_path):
-    chat = fake_chat(
-        '{"subtotal": "-1", "amount": "1", "due_date": "2026-01-01", "x": 1}',
-    )
+@pytest.mark.parametrize(
+    "output",
+    [
+        '{"subtotal": "1", "amount": "-1", "due_date": "2026-01-01"}',
+        '{"subtotal": "200", "amount": "100", "due_date": "2026-01-01"}',
+        '{"subtotal": "1", "due_date": "2026-01-01"}',
+    ],
+    ids=["negative-amount", "subtotal-exceeds-amount", "missing-amount"],
+)
+def test_rejects_invalid_totals(output):
     with pytest.raises(ExtractionError):
-        extract_with_safeguard("inv", max_retries=0, chat_fn=chat, telemetry_path=None)
+        extract_with_safeguard("inv", max_retries=0, chat_fn=fake_chat(output), telemetry_path=None)
+
+
+def test_optional_fields_and_empty_due_date():
+    result = extract_with_safeguard(
+        "inv", chat_fn=fake_chat('{"amount": "50", "due_date": ""}'), telemetry_path=None
+    )
+    assert result.amount == Decimal("50")
+    assert result.subtotal is None and result.due_date is None
+
+
+def test_total_rule_error_is_fed_back():
+    chat = fake_chat('{"subtotal": "200", "amount": "100"}', GOOD)
+    extract_with_safeguard("inv", chat_fn=chat, telemetry_path=None)
+    assert "subtotal (200) exceeds amount (100)" in chat.calls[1][-1]["content"]
 
 
 def test_log_raw_opt_in(tmp_path):
